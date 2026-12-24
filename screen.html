@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Orders</title>
+<link rel="stylesheet" href="style.css">
+<header>
+  <h1 id="title">Orders</h1>
+  <button id="history">Show history</button>
+  <button id="sound">Sound off</button>
+  <button id="full">Fullscreen</button>
+  <button id="qrbtn">Hide QR</button>
+</header>
+<p id="status" role="status"></p>
+<p id="empty" hidden></p>
+<main id="list"></main>
+<aside id="qrbox"><div id="qr"></div>Scan to order</aside>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let orders = [], history = false, audio = null, seen = null, timer, shown = "";
+if (window.QRCode) new QRCode($("qr"), { text: location.origin + "/", width: 150, height: 150 });
+
+function chime() {
+  if (!audio) return;
+  [880, 1320].forEach((f, i) => {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.18;
+    o.frequency.value = f; g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.5);
+  });
+}
+
+function render() {
+  const list = orders.filter((o) => o.done === history);
+  if (history) list.reverse();
+  $("title").textContent = history ? "Completed" : `Orders (${list.length})`;
+  $("history").textContent = history ? "Back to orders" : "Show history";
+  $("empty").hidden = list.length > 0;
+  $("empty").textContent = history ? "No completed orders yet." : "No orders waiting. Scan the code to add one.";
+  $("list").replaceChildren(...list.map((o) => {
+    const b = document.createElement("button");
+    b.className = "ticket";
+    const add = (tag, text) => { const el = document.createElement(tag); el.textContent = text; b.append(el); };
+    add("h2", o.name); add("p", o.item);
+    add("small", new Date(o.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) +
+      (history ? ". Tap to restore" : ". Tap when done"));
+    b.onclick = () => setDone(o.id, !history);
+    return b;
+  }));
+}
+
+async function load() {
+  clearTimeout(timer);
+  try {
+    const r = await fetch("/api/orders");
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error);
+    if (seen && data.some((o) => !seen.has(o.id))) chime();
+    seen = new Set(data.map((o) => o.id));
+    orders = data; $("status").textContent = "";
+    const next = JSON.stringify(data);
+    if (next !== shown) { shown = next; render(); }
+  } catch (e) { $("status").textContent = "Not updating. " + e.message; }
+  if (!document.hidden) timer = setTimeout(load, 2500);
+}
+
+async function setDone(id, done) {
+  try {
+    const r = await fetch("/api/orders", { method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, done }) });
+    if (!r.ok) throw new Error();
+    load();
+  } catch { $("status").textContent = "That didn’t save. Tap it again."; }
+}
+
+async function wake() { try { await navigator.wakeLock.request("screen"); } catch {} }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { load(); wake(); } });
+document.addEventListener("click", wake, { once: true });
+$("history").onclick = () => { history = !history; render(); };
+$("sound").onclick = () => {
+  if (audio) { audio.close(); audio = null; }
+  else { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); chime(); }
+  $("sound").textContent = audio ? "Sound on" : "Sound off";
+};
+$("full").onclick = () => {
+  const d = document, el = d.documentElement;
+  if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+  else (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
+};
+$("qrbtn").onclick = () => {
+  $("qrbox").hidden = !$("qrbox").hidden;
+  $("qrbtn").textContent = $("qrbox").hidden ? "Show QR" : "Hide QR";
+};
+load();
+</script>
