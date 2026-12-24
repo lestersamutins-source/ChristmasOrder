@@ -2,7 +2,7 @@ const env = (s) => process.env[Object.keys(process.env).find((k) => k.endsWith(s
 const URL_ = env("KV_REST_API_URL") || env("UPSTASH_REDIS_REST_URL");
 const TOKEN = env("KV_REST_API_TOKEN") || env("UPSTASH_REDIS_REST_TOKEN");
 const KEY = "orders";
-
+  
 async function redis(...cmd) {
   const r = await fetch(URL_, {
     method: "POST",
